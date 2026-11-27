@@ -637,16 +637,16 @@ function screen(rgba: Uint8Array, width: number, height: number, brute = true): 
 // on the input bytes, never on the clock.
 // ---------------------------------------------------------------------------
 
-// One deflate block's worth of input: large enough that long matches
-// (repeated rows and backgrounds) are not cut by a block boundary, small
-// enough that each block's Huffman tables still fit the region they cover.
-const BLOCK_SIZE = 262144;
+// One deflate block's worth of input: the whole image in one block, so long
+// matches (repeated rows and backgrounds) are never cut by a boundary and
+// one Huffman table covers the image. A block's tables still fit the image
+// because a screenshot's statistics are fairly steady across it.
+const BLOCK_SIZE = 1 << 24;
 // Hash-chain steps walked per position while looking for a match.
-const CHAIN_LIMIT = 512;
-// A match this long ends the search at once.
-const GOOD_LENGTH = 48;
-// Lazy matching is only tried while the match at hand is shorter than this.
-const LAZY_LIMIT = 32;
+const CHAIN_LIMIT = 1024;
+// Lazy matching is tried at every length: a match is taken only when the
+// next position does not beat it.
+const LAZY_LIMIT = 258;
 
 // Deflate length codes 257-285: base length and extra bits, by code - 257.
 const LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
@@ -654,9 +654,10 @@ const LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3
 // Deflate distance codes 0-29: base distance and extra bits.
 const DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
 const DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
-// The length code a length takes (lengths 3..258).
-const LENGTH_CODE: Uint8Array = (() => {
-  const code = new Uint8Array(259);
+// The length code a length takes (lengths 3..258). Codes run to 285, past a
+// byte, so this is a Uint16Array: a Uint8Array would wrap 285 to 29.
+const LENGTH_CODE: Uint16Array = (() => {
+  const code = new Uint16Array(259);
   for (let c = 0; c < 29; c++) {
     const base = LENGTH_BASE[c];
     const next = c === 28 ? 259 : LENGTH_BASE[c + 1];
@@ -921,9 +922,9 @@ function longestMatch(
       if (len > bestLen) {
         bestLen = len;
         bestDist = pos - cand;
-        if (len >= GOOD_LENGTH) break;
-        // A long match shortens the walk left, zlib's way.
-        if (len >= 32) steps = Math.min(steps, 8);
+        // A long match shortens the walk left, zlib's way, but the search
+        // goes on: a still longer match (up to 258) is worth finding.
+        if (len >= 32) steps = Math.min(steps, 256);
       }
     }
     cand = prev[cand];
@@ -1230,4 +1231,4 @@ function main(): void {
 // without answering a set.
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) main();
 
-export { decodePng, screen, filtered, formsOf };
+export { decodePng, screen, filtered, formsOf, codeLengths, parseBlock, prepareBlock, canonicalCodes };
